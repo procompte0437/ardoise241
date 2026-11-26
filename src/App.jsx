@@ -444,6 +444,7 @@ function Main({ s }) {
   }
 
   const debts = useMemo(() => store.debts(s.entries), [s.entries])
+  const listed = useMemo(() => newestFirst(s.people, s.entries), [s.people, s.entries])
   const owing = useMemo(() => Object.values(debts).filter((d) => d > 0), [debts])
   const todayCash = useMemo(() => {
     const d = new Date(); d.setHours(0, 0, 0, 0)
@@ -628,7 +629,7 @@ function Main({ s }) {
           {lockBtn}
         </header>
         <div className="pad">
-          <NameList people={s.people} debts={debts} q={q} setQ={setQ} admin={admin}
+          <NameList people={listed} debts={debts} q={q} setQ={setQ} admin={admin}
             onPick={(p) => openBilan(p.uid)}
             onRename={async (p) => { if (await needAdmin()) setModal({ type: 'rename', person: p }) }} />
         </div>
@@ -719,7 +720,7 @@ function Main({ s }) {
       {modal?.type === 'pickName' && (
         <Sheet onClose={() => setModal(null)}>
           <h3>Mettre {fmt(total)} en bon pour…</h3>
-          <NameList people={s.people} debts={debts} q={q} setQ={setQ} compact onPick={(p) => setModal({ type: 'confirmBon', person: p })} />
+          <NameList people={listed} debts={debts} q={q} setQ={setQ} compact onPick={(p) => setModal({ type: 'confirmBon', person: p })} />
         </Sheet>
       )}
       {modal?.type === 'confirmBon' && <ConfirmBon person={modal.person} total={total} debt={debts[modal.person.uid] || 0} onClose={() => setModal({ type: 'pickName' })} onSave={saveAsBon} />}
@@ -763,6 +764,18 @@ function Main({ s }) {
       <div id="toast" className={toastOn ? 'on' : ''}>{toastMsg}</div>
     </>
   )
+}
+
+/**
+ * Liste des bons : les noms ajoutés par les commandes (★) passent en tête,
+ * le plus récent en premier ; les numéros 1, 2, 3… suivent dans leur ordre.
+ */
+function newestFirst(people, entries) {
+  const last = {}
+  for (const e of entries) if (!e.pay) last[e.person] = Math.max(last[e.person] || 0, e.at)
+  const added = (p) => p.position >= 100000
+  const fresh = people.filter(added).sort((a, b) => (last[b.uid] || 0) - (last[a.uid] || 0) || b.position - a.position)
+  return [...fresh, ...people.filter((p) => !added(p))]
 }
 
 function NameList({ people, debts, q, setQ, onPick, onRename, admin, compact }) {
