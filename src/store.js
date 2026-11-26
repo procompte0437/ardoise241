@@ -846,12 +846,37 @@ function patchOrder(match, values) {
   emit()
 }
 
-/** Fiche du client dans le cahier (créée par le serveur ; ici si on est encore hors ligne). */
-async function ensurePerson(customer) {
-  if (state.people.some((p) => p.uid === customer.person)) return
+const sameName = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
+
+/**
+ * Nom du client dans la liste, pour une commande mise en bon :
+ * - le client a déjà son nom dans la liste → on le garde ;
+ * - un nom identique existe déjà (écrit par le commerçant) → le client y est rattaché ;
+ * - sinon son nom est ajouté à la liste.
+ * Les commandes suivantes vont ensuite toujours sur ce même nom.
+ */
+async function bonPerson(customer) {
+  const customers = state.commerce?.customers || []
+  const own = customers.find((c) => c.id === customer.id)?.person || customer.person
+  if (state.people.some((p) => p.uid === own)) return own
+  const taken = new Set(customers.filter((c) => c.id !== customer.id).map((c) => c.person))
+  const target = sameName(customer.name)
+  const match = target && state.people.find((p) => !taken.has(p.uid) && p.uid !== CASH && sameName(p.name) === target)
+  if (match) return match.uid
   const at = Date.now()
-  await db.put('people', { uid: customer.person, name: (customer.name || 'Client').slice(0, 40), position: 100000 + customer.id, updatedAt: at, deleted: false, dirty: true })
+  await db.put('people', { uid: own, name: (customer.name || 'Client').slice(0, 40), position: 100000 + customer.id, updatedAt: at, deleted: false, dirty: true })
   await reload()
+  return own
+}
+
+function linkPerson(customerId, person) {
+  if (!state.commerce) return
+  state.commerce = {
+    ...state.commerce,
+    customers: (state.commerce.customers || []).map((c) => (c.id === customerId ? { ...c, person } : c)),
+    orders: (state.commerce.orders || []).map((o) => (o.customer?.id === customerId ? { ...o, customer: { ...o.customer, person } } : o)),
+  }
+  saveCommerce()
 }
 
 export async function setOrderStatus(order, status) {
@@ -866,15 +891,15 @@ export async function setOrderStatus(order, status) {
 export async function deliverOrder(order, mode, paid = 0) {
   const at = Date.now()
   const items = order.items.map((i) => ({ n: i.n, q: i.q, p: i.p }))
-  const person = mode === 'bon' ? order.customer.person : CASH
-  if (mode === 'bon') await ensurePerson(order.customer)
+  const person = mode === 'bon' ? await bonPerson(order.customer) : CASH
+  if (mode === 'bon') linkPerson(order.customer.id, person)
   const rows = [{ uid: uid('e'), person, amount: order.total, pay: false, label: 'Commande', items, at, updatedAt: at, deleted: false, dirty: true }]
   const cash = mode === 'bon' ? Math.min(order.total, Math.max(0, Math.round(Number(paid) || 0))) : 0
   if (cash > 0) rows.push({ uid: uid('e'), person, amount: cash, pay: true, label: 'Payé à la livraison', ref: rows[0].uid, items: [], at: at + 1, updatedAt: at, deleted: false, dirty: true })
   await db.putMany('entries', rows)
   await reload()
   patchOrder((o) => o.id === order.id, { status: 'livree', mode, statusAt: now() })
-  await queue({ kind: 'status', path: '/api/app/orders/' + order.id + '/status', json: { status: 'livree', mode } })
+  await queue({ kind: 'status', path: '/api/app/orders/' + order.id + '/status', json: mode === 'bon' ? { status: 'livree', mode, person } : { status: 'livree', mode } })
   scheduleSync()
 }
 
