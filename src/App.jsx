@@ -423,6 +423,7 @@ function Main({ s }) {
     { key: 'cahier', icon: '📒', label: 'Cahier Bon' },
     { key: 'sep1', sep: true, label: 'Boutique en ligne' },
     { key: 'orders', icon: '🛍️', label: 'Commandes', badge: newOrders },
+    { key: 'achats', icon: '🛒', label: 'Mes achats' },
     { key: 'clients', icon: '👥', label: 'Mes clients', badge: prospects },
     { key: 'messages', icon: '📣', label: 'Messages et promos' },
     { key: 'sep2', sep: true, label: 'Gestion' },
@@ -433,6 +434,7 @@ function Main({ s }) {
     if (key === 'calc') return openCalc(null)
     if (key === 'cahier') setQ('')
     if (key === 'settings') { if (await needAdmin()) setView('settings'); return }
+    if (key === 'achats') store.openPurchases()
     setView(key)
   }
 
@@ -564,6 +566,12 @@ function Main({ s }) {
             <span className="txt"><b>Fiche d'inventaire</b><small>{todayCash ? 'Encaissé aujourd\'hui : ' + fmt(todayCash) : 'Ventes, encaissements et articles vendus'}</small></span>
             <span className="chev">›</span>
           </button>
+          <a className="minilink" href="https://gabon-catalogue.com/catalogue" target="_blank" rel="noopener noreferrer">Allez sur l'application Gabon Catalogue ↗</a>
+          <button className="hero small" type="button" onClick={() => { store.openPurchases(); setView('achats') }}>
+            <span className="ico">🛒</span>
+            <span className="txt"><b>Mes achats</b><small>Commander dans une autre boutique, à votre nom ou au nom de la boutique</small></span>
+            <span className="chev">›</span>
+          </button>
           <button className="linkbtn" type="button" onClick={async () => { if (await needAdmin()) setView('settings') }}>⚙ Réglages : images, prix, code, compte</button>
         </div>
       </>
@@ -672,6 +680,8 @@ function Main({ s }) {
     body = <Inventory s={s} toast={toast} back={() => setView('home')} />
   } else if (view === 'settings') {
     body = <Settings s={s} back={() => setView('home')} openFoods={() => setView('foods')} toast={toast} setModal={setModal} />
+  } else if (view === 'achats') {
+    return <Customer s={s} onExit={() => setView('home')} />
   } else if (view === 'foods') {
     body = <FoodsAdmin s={s} back={() => setView('settings')} toast={toast} edit={(uid) => setModal({ type: 'editFood', uid })} />
   } else {

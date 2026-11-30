@@ -433,3 +433,7 @@ button.frow{width:100%;text-align:left;cursor:pointer}
 .pdfbtn:active{transform:scale(.96)}
 .pdfbtn:disabled{opacity:.6}
 .pad .card .pdfbtn{display:block;width:100%;margin-top:10px;padding:12px;font-size:15px;background:var(--k);border-color:var(--k)}
+/* Petit lien vers Gabon Catalogue, sous la Fiche d'inventaire */
+.minilink{align-self:flex-start;margin:-2px 0 2px 4px;padding:4px 10px;border-radius:999px;background:var(--k);color:var(--y);font-size:11px;font-weight:700;text-decoration:none;line-height:1.4}
+.minilink:active{opacity:.75}
+.seg button:disabled{opacity:.4}

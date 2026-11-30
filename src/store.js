@@ -22,6 +22,7 @@ const state = {
   entries: [],
   images: {}, // uid -> object URL
   commerce: null, // espace boutique / client (dernier état reçu, gardé hors ligne)
+  purchases: null, // achats d'un commerçant dans d'autres boutiques (même forme qu'un compte client)
   outbox: [], // actions en attente d'envoi (commandes, messages…), comme WhatsApp
   notice: null, // { id, text } : nouvelle commande ou nouveau message à signaler
   sync: { running: false, pending: 0, lastAt: null, error: '', online: navigator.onLine },
@@ -87,6 +88,7 @@ export async function boot() {
   state.account = (await db.meta.get('account')) || null
   state.clockOffset = (await db.meta.get('clockOffset')) || 0
   state.commerce = (await db.meta.get('commerce')) || null
+  state.purchases = (await db.meta.get('purchases')) || null
   state.outbox = (await db.meta.get('outbox')) || []
   if (state.token) await reload()
   state.ready = true
@@ -198,7 +200,7 @@ export async function logout() {
   stopBackgroundSync()
   await db.clearAll()
   for (const img of Object.values(state.images)) URL.revokeObjectURL(img.url)
-  Object.assign(state, { token: null, account: null, people: [], foods: [], entries: [], images: {}, commerce: null, outbox: [], notice: null })
+  Object.assign(state, { token: null, account: null, people: [], foods: [], entries: [], images: {}, commerce: null, purchases: null, outbox: [], notice: null })
   state.sync.pending = 0
   emit()
 }
@@ -673,6 +675,30 @@ async function saveCommerce() {
   await db.meta.set('commerce', state.commerce)
 }
 
+// Côté acheteur : un client, ou un commerçant qui achète dans une autre boutique.
+function buyer() { return isCustomer() ? state.commerce : state.purchases }
+async function setBuyer(data) {
+  if (isCustomer()) { state.commerce = data; await saveCommerce() } else { state.purchases = data; await db.meta.set('purchases', data) }
+}
+
+async function refreshPurchases() {
+  const data = await http('/api/app/purchases')
+  announce(state.purchases, data)
+  state.purchases = data
+  await db.meta.set('purchases', data)
+  emit()
+}
+
+/** Achats du commerçant : charge ses boutiques et commandes (appelé à l'ouverture de « Mes achats »). */
+export async function openPurchases() {
+  try { await flushOutbox(); await refreshPurchases() } catch { /* hors ligne : on garde le dernier état */ }
+}
+
+async function refreshBuyer() {
+  if (isCustomer()) return refreshCommerce()
+  return refreshPurchases()
+}
+
 /** Met l'action en file et tente l'envoi ; renvoie true si elle est partie (4 s max d'attente). */
 async function queue(action) {
   const id = uid('q')
@@ -680,7 +706,10 @@ async function queue(action) {
   await saveOutbox()
   emit()
   const sent = flushOutbox().then(() => {
-    if (!state.outbox.length) refreshCommerce().catch(() => {})
+    if (!state.outbox.length) {
+      refreshCommerce().catch(() => {})
+      if (!isCustomer() && state.purchases) refreshPurchases().catch(() => {})
+    }
     return !state.outbox.some((a) => a.id === id)
   })
   return Promise.race([sent, new Promise((r) => setTimeout(() => r(false), 4000))])
@@ -724,6 +753,7 @@ async function commerceSync() {
   await flushOutbox()
   if (state.outbox.length) return // encore hors ligne
   await refreshCommerce()
+  if (!isCustomer() && state.purchases) await refreshPurchases()
 }
 
 /** Synchro rapide de l'espace boutique seul (appelée toutes les 20 s quand l'appli est ouverte). */
@@ -787,16 +817,16 @@ export async function searchShops(q) {
 
 export async function followShop(shop) {
   await http('/api/app/shops/' + shop.id + '/follow', { method: 'POST' }) // en ligne : on vient de chercher
-  await refreshCommerce()
+  await refreshBuyer()
 }
 
 export async function unfollowShop(shopId) {
   await http('/api/app/shops/' + shopId + '/follow', { method: 'DELETE' })
-  await refreshCommerce()
+  await refreshBuyer()
 }
 
 /** Commande : enregistrée tout de suite sur le téléphone, envoyée dès qu'il y a du réseau. */
-export async function placeOrder(shop, counts, note) {
+export async function placeOrder(shop, counts, note, as = null) {
   const items = []
   let total = 0
   for (const f of shop.catalog) {
@@ -805,7 +835,15 @@ export async function placeOrder(shop, counts, note) {
   }
   if (!items.length) throw new Error('Choisissez au moins un article.')
   const order = { uid: uid('o'), shop: shop.id, items: items.map(({ uid: u, q }) => ({ uid: u, q })), note: note || null, at: now() }
-  const sent = await queue({ kind: 'order', path: '/api/app/orders', json: order, view: { items, total, shopName: shop.name } })
+  if (!isCustomer()) { // commerçant qui achète : à son nom propre ou au nom de sa boutique
+    if (as?.pro) order.as = 'pro'
+    else {
+      const name = String(as?.name || '').trim().slice(0, 60)
+      if (!name) throw new Error('Indiquez votre nom pour cette commande.')
+      Object.assign(order, { as: 'perso', name })
+    }
+  }
+  const sent = await queue({ kind: 'order', path: '/api/app/orders', json: order, view: { items, total, shopName: shop.name, as: as?.pro ? state.account?.name : order.name } })
   return { total, sent }
 }
 
@@ -817,23 +855,25 @@ export async function cancelOrder(orderUid) {
     emit()
     return
   }
-  patchOrder((o) => o.uid === orderUid, { status: 'annulee' })
+  const data = buyer()
+  if (data) await setBuyer({ ...data, orders: (data.orders || []).map((o) => (o.uid === orderUid ? { ...o, status: 'annulee' } : o)) })
+  emit()
   await queue({ kind: 'cancel', path: '/api/app/orders/' + encodeURIComponent(orderUid) + '/cancel' })
 }
 
 /** Commandes du client, celles en attente d'envoi en tête. */
 export function customerOrders() {
-  const sent = state.commerce?.orders || []
+  const sent = buyer()?.orders || []
   const known = new Set(sent.map((o) => o.uid))
   const waiting = state.outbox.filter((a) => a.kind === 'order' && !known.has(a.json.uid))
-    .map((a) => ({ uid: a.json.uid, items: a.view.items, total: a.view.total, note: a.json.note, status: 'attente', at: a.json.at, shop: { id: a.json.shop, name: a.view.shopName } }))
+    .map((a) => ({ uid: a.json.uid, items: a.view.items, total: a.view.total, note: a.json.note, status: 'attente', at: a.json.at, as: a.view.as || null, shop: { id: a.json.shop, name: a.view.shopName } }))
   return [...waiting.reverse(), ...sent]
 }
 
 export async function markMessagesRead(ids) {
-  if (!ids.length || !state.commerce) return
-  state.commerce = { ...state.commerce, messages: state.commerce.messages.map((m) => (ids.includes(m.id) ? { ...m, read: true } : m)) }
-  await saveCommerce()
+  const data = buyer()
+  if (!ids.length || !data) return
+  await setBuyer({ ...data, messages: data.messages.map((m) => (ids.includes(m.id) ? { ...m, read: true } : m)) })
   await queue({ kind: 'read', path: '/api/app/messages/read', json: { ids } })
 }
 
@@ -857,9 +897,10 @@ const sameName = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '')
  */
 async function bonPerson(customer) {
   const customers = state.commerce?.customers || []
-  const own = customers.find((c) => c.id === customer.id)?.person || customer.person
+  const own = customer.pro ? customer.person : (customers.find((c) => c.id === customer.id)?.person || customer.person)
   if (state.people.some((p) => p.uid === own)) return own
-  const taken = new Set(customers.filter((c) => c.id !== customer.id).map((c) => c.person))
+  const taken = new Set([...customers.map((c) => c.person), ...(state.commerce?.orders || []).map((o) => o.customer?.person)])
+  taken.delete(own)
   const target = sameName(customer.name)
   const match = target && state.people.find((p) => !taken.has(p.uid) && p.uid !== CASH && sameName(p.name) === target)
   if (match) return match.uid
@@ -869,12 +910,12 @@ async function bonPerson(customer) {
   return own
 }
 
-function linkPerson(customerId, person) {
+function linkPerson(customerId, person, pro = false) {
   if (!state.commerce) return
   state.commerce = {
     ...state.commerce,
-    customers: (state.commerce.customers || []).map((c) => (c.id === customerId ? { ...c, person } : c)),
-    orders: (state.commerce.orders || []).map((o) => (o.customer?.id === customerId ? { ...o, customer: { ...o.customer, person } } : o)),
+    customers: pro ? state.commerce.customers : (state.commerce.customers || []).map((c) => (c.id === customerId ? { ...c, person } : c)),
+    orders: (state.commerce.orders || []).map((o) => (o.customer?.id === customerId && !!o.customer.pro === pro ? { ...o, customer: { ...o.customer, person } } : o)),
   }
   saveCommerce()
 }
@@ -892,7 +933,7 @@ export async function deliverOrder(order, mode, paid = 0) {
   const at = Date.now()
   const items = order.items.map((i) => ({ n: i.n, q: i.q, p: i.p }))
   const person = mode === 'bon' ? await bonPerson(order.customer) : CASH
-  if (mode === 'bon') linkPerson(order.customer.id, person)
+  if (mode === 'bon') linkPerson(order.customer.id, person, !!order.customer.pro)
   const rows = [{ uid: uid('e'), person, amount: order.total, pay: false, label: 'Commande', items, at, updatedAt: at, deleted: false, dirty: true }]
   const cash = mode === 'bon' ? Math.min(order.total, Math.max(0, Math.round(Number(paid) || 0))) : 0
   if (cash > 0) rows.push({ uid: uid('e'), person, amount: cash, pay: true, label: 'Payé à la livraison', ref: rows[0].uid, items: [], at: at + 1, updatedAt: at, deleted: false, dirty: true })

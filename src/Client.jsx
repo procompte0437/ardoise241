@@ -8,7 +8,13 @@ import { SideNav, useNavOpen, MenuButton, PdfButton, StatusPill, Avatar, ago, Or
 
 const STEPS = ['envoyee', 'acceptee', 'prete', 'livree']
 
-export default function Customer({ s }) {
+/**
+ * Espace client. Sert aussi au commerçant qui achète dans d'autres boutiques
+ * (onExit : retour à sa boutique) ; ses achats sont dans s.purchases.
+ */
+export default function Customer({ s: raw, onExit }) {
+  const buying = !!onExit
+  const s = buying ? { ...raw, commerce: raw.purchases } : raw
   const [view, setView] = useState('home') // home | shop | orders | bons | messages | account
   const [shopId, setShopId] = useState(null)
   const [navOpen, setNavOpen] = useNavOpen('ardoise241_nav_client')
@@ -49,9 +55,10 @@ export default function Customer({ s }) {
     { key: 'orders', icon: '🛍️', label: 'Mes commandes', badge: active },
     { key: 'bons', icon: '📒', label: 'Mes bons' },
     { key: 'messages', icon: '💬', label: 'Messages', badge: unread },
-    { key: 'sep', sep: true, label: 'Compte' },
-    { key: 'account', icon: '👤', label: 'Mon compte' },
+    { key: 'sep', sep: true, label: buying ? 'Ma boutique' : 'Compte' },
+    buying ? { key: 'exit', icon: '🏬', label: 'Retour à ma boutique' } : { key: 'account', icon: '👤', label: 'Mon compte' },
   ]
+  const pick = (k) => (k === 'exit' ? onExit() : setView(k))
 
   const back = <button className="back" type="button" onClick={() => setView('home')} aria-label="Retour">‹</button>
   let body = null
@@ -60,8 +67,9 @@ export default function Customer({ s }) {
     body = (
       <>
         <header className="top">
+          {buying && <button className="back" type="button" onClick={onExit} aria-label="Retour à ma boutique">‹</button>}
           <MenuButton onClick={() => setNavOpen(!navOpen)} badge={navOpen ? 0 : unread} />
-          <div className="grow"><h1>Ardoise241</h1><p>Bonjour {first || s.account?.phone} 👋</p></div>
+          <div className="grow"><h1>{buying ? 'Mes achats' : 'Ardoise241'}</h1><p>{buying ? 'Commander dans les autres boutiques' : <>Bonjour {first || s.account?.phone} 👋</>}</p></div>
         </header>
         <Offline s={s} />
         <div className="pad">
@@ -95,7 +103,7 @@ export default function Customer({ s }) {
       </>
     )
   } else if (view === 'shop' && shop) {
-    body = <ShopCatalog s={s} shop={shop} back={() => setView('home')} toast={toast} openBons={() => setView('bons')} afterOrder={() => setView('orders')} />
+    body = <ShopCatalog s={s} shop={shop} buying={buying} back={() => setView('home')} toast={toast} openBons={() => setView('bons')} afterOrder={() => setView('orders')} />
   } else if (view === 'orders') {
     body = (
       <>
@@ -111,7 +119,7 @@ export default function Customer({ s }) {
     body = <MyBons shops={shops} back={back} toast={toast} />
   } else if (view === 'messages') {
     body = <MyMessages s={s} back={back} />
-  } else if (view === 'account') {
+  } else if (view === 'account' && !buying) {
     body = <Account s={s} back={back} toast={toast} />
   } else {
     body = null
@@ -122,8 +130,8 @@ export default function Customer({ s }) {
     <>
       {body}
       {navOpen && (
-        <SideNav title="Ardoise241" subtitle={(s.account?.name || '') + ' · espace client'} items={items} current={view === 'shop' ? 'home' : view}
-          onPick={setView} onHide={() => setNavOpen(false)}
+        <SideNav title={buying ? 'Mes achats' : 'Ardoise241'} subtitle={(s.account?.name || '') + (buying ? ' · achats' : ' · espace client')} items={items} current={view === 'shop' ? 'home' : view}
+          onPick={pick} onHide={() => setNavOpen(false)}
           footer={<button type="button" className="dadd" title="Ajouter une boutique" onClick={() => setAdding(true)}><span className="di">＋</span><span className="dl">Ajouter une boutique</span></button>} />
       )}
       {adding && <AddShop onClose={() => setAdding(false)} toast={toast} onOpen={(id) => { setAdding(false); setShopId(id); setView('shop') }} />}
@@ -171,7 +179,7 @@ function AddShop({ onClose, toast, onOpen }) {
   )
 }
 
-function ShopCatalog({ s, shop, back, toast, openBons, afterOrder }) {
+function ShopCatalog({ s, shop, buying, back, toast, openBons, afterOrder }) {
   const [counts, setCounts] = useState({})
   const [confirm, setConfirm] = useState(false)
   const [menu, setMenu] = useState(false)
@@ -219,7 +227,7 @@ function ShopCatalog({ s, shop, back, toast, openBons, afterOrder }) {
         </div>
       </div>
       {confirm && (
-        <ConfirmOrder shop={shop} counts={counts} total={total} onClose={() => setConfirm(false)}
+        <ConfirmOrder shop={shop} counts={counts} total={total} buying={buying} shopName={s.account?.name} onClose={() => setConfirm(false)}
           onDone={(offline) => { setCounts({}); setConfirm(false); toast(offline ? 'Commande enregistrée : elle partira dès que vous serez connecté.' : 'Commande envoyée à ' + shop.name + ' !'); afterOrder() }} />
       )}
       {menu && (
@@ -236,15 +244,31 @@ function ShopCatalog({ s, shop, back, toast, openBons, afterOrder }) {
   )
 }
 
-function ConfirmOrder({ shop, counts, total, onClose, onDone }) {
+const OWNER_KEY = 'ardoise241_nom_acheteur'
+const readOwner = () => { try { return localStorage.getItem(OWNER_KEY) || '' } catch { return '' } }
+
+function ConfirmOrder({ shop, counts, total, buying, shopName, onClose, onDone }) {
   const [note, setNote] = useState('')
   const [err, setErr] = useState('')
+  const hasShopName = !!(shopName || '').trim()
+  const [pro, setPro] = useState(false)
+  const [owner, setOwner] = useState(readOwner)
   const lines = shop.catalog.filter((f) => counts[f.uid] > 0).map((f) => ({ n: f.name, q: counts[f.uid], p: f.price }))
   return (
     <Sheet onClose={onClose}>
       <h3>Ma commande · {shop.name}</h3>
       <div className="ses"><OrderItems items={lines} /></div>
       <div className="total"><span>Total =</span><b>{fmt(total)}</b></div>
+      {buying && <>
+        <label className="lbl">Commander au nom de</label>
+        <div className="seg" role="radiogroup">
+          <button type="button" role="radio" aria-checked={!pro} className={!pro ? 'on' : ''} onClick={() => setPro(false)}>👤 Mon nom</button>
+          <button type="button" role="radio" aria-checked={pro} className={pro ? 'on' : ''} disabled={!hasShopName} onClick={() => setPro(true)}>🏬 Ma boutique</button>
+        </div>
+        {pro
+          ? <p className="hint">La commande et le bon seront au nom de <b>{shopName}</b>.</p>
+          : <input className="field" type="text" maxLength={60} placeholder="Votre nom et prénom" value={owner} onChange={(e) => setOwner(e.target.value)} />}
+      </>}
       <label className="lbl">Note pour la boutique (facultatif)</label>
       <textarea className="field" rows={2} maxLength={300} placeholder="Ex : je passe à 18 h, sans piment…" value={note} onChange={(e) => setNote(e.target.value)} />
       {!navigator.onLine && <p className="hint">📴 Hors ligne : la commande est gardée sur le téléphone et partira toute seule dès la connexion.</p>}
@@ -252,7 +276,11 @@ function ConfirmOrder({ shop, counts, total, onClose, onDone }) {
       <div className="btns">
         <button className="btn out" type="button" onClick={onClose}>Modifier</button>
         <button className="btn dark" type="button" onClick={async () => {
-          try { const res = await store.placeOrder(shop, counts, note); onDone(!res.sent) } catch (e) { setErr(e.message) }
+          try {
+            if (buying && !pro) { try { localStorage.setItem(OWNER_KEY, owner.trim()) } catch { /* rien */ } }
+            const res = await store.placeOrder(shop, counts, note, buying ? { pro, name: owner } : null)
+            onDone(!res.sent)
+          } catch (e) { setErr(e.message) }
         }}>Envoyer la commande</button>
       </div>
     </Sheet>
@@ -266,7 +294,7 @@ function CustomerOrder({ o, toast }) {
     <article className={'order card st-' + o.status}>
       <div className="oh">
         <Avatar name={o.shop?.name} />
-        <div className="grow"><b>{o.shop?.name}</b><small>{o.status === 'attente' ? '⏱ pas encore envoyée' : ago(o.at)}</small></div>
+        <div className="grow"><b>{o.shop?.name}</b><small>{o.status === 'attente' ? '⏱ pas encore envoyée' : ago(o.at)}{o.as ? ' · au nom de ' + o.as : ''}</small></div>
         <StatusPill status={o.status} />
       </div>
       {!closed && o.status !== 'attente' && (
