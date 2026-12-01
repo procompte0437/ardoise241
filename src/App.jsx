@@ -1048,6 +1048,7 @@ function Settings({ s, back, openFoods, toast, setModal }) {
   const a = s.account
   const end = new Date(a.endsAt)
   const last = s.sync.lastAt ? new Date(s.sync.lastAt) : null
+  const [del, setDel] = useState(false)
   return (
     <>
       <header className="top">
@@ -1081,8 +1082,19 @@ function Settings({ s, back, openFoods, toast, setModal }) {
           label: 'Se déconnecter',
           onYes: () => store.logout(),
         })}>Se déconnecter de ce téléphone</button>
+        <button className="btn danger wide" type="button" style={{ marginTop: 10 }} onClick={() => setDel(true)}>Supprimer mon compte</button>
       </div>
+      {del && <DeleteAccount onClose={() => setDel(false)} />}
     </>
+  )
+}
+
+/** Suppression du compte demandée par Google Play : code exigé, rien n'est récupérable. */
+export function DeleteAccount({ onClose }) {
+  return (
+    <FieldModal title="Supprimer mon compte ?" danger submitLabel="Supprimer définitivement" inputMode="numeric" maxLength={6} placeholder="Code d’accès"
+      text="Le compte et toutes ses données (carnet, bons, articles, commandes, messages) seront effacés de nos serveurs et de ce téléphone. C’est définitif. Entrez votre code pour confirmer."
+      onClose={onClose} onSubmit={(code) => store.deleteAccount(code)} />
   )
 }
 

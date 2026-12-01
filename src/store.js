@@ -195,6 +195,13 @@ export async function relogin(code) {
   await sync()
 }
 
+/** Suppression définitive du compte (code demandé), puis tout est effacé du téléphone. */
+export async function deleteAccount(code) {
+  await http('/api/app/account/delete', { method: 'POST', json: { code } })
+  forgetPhone()
+  await logout()
+}
+
 export async function logout() {
   try { await http('/api/app/logout', { method: 'POST' }) } catch { /* hors ligne : on oublie quand même le jeton */ }
   stopBackgroundSync()

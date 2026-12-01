@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as store from './store'
 import * as pdf from './pdf'
-import { Sheet, fmt, when, Bilan, ChangeCode } from './App.jsx'
+import { Sheet, fmt, when, Bilan, ChangeCode, DeleteAccount } from './App.jsx'
 import { PlayQRSheet } from './PlayQR.jsx'
 import { SideNav, useNavOpen, MenuButton, PdfButton, StatusPill, Avatar, ago, OrderItems, Offline } from './Shop.jsx'
 
@@ -375,6 +375,7 @@ function MyMessages({ s, back }) {
 function Account({ s, back, toast }) {
   const [code, setCode] = useState(false)
   const [out, setOut] = useState(false)
+  const [del, setDel] = useState(false)
   return (
     <>
       <header className="top">{back}<div className="grow"><h1>Mon compte</h1><p>Espace client</p></div></header>
@@ -385,9 +386,11 @@ function Account({ s, back, toast }) {
         </div>
         <button className="btn out wide" type="button" style={{ marginBottom: 10 }} onClick={() => setCode(true)}>Changer mon code</button>
         <button className="btn danger wide" type="button" onClick={() => setOut(true)}>Se déconnecter</button>
+        <button className="linkbtn" type="button" style={{ marginTop: 14 }} onClick={() => setDel(true)}>Supprimer mon compte</button>
         <p className="hint">Vos commandes et vos bons sont gardés en ligne : reconnectez-vous avec votre numéro et votre code pour tout retrouver.</p>
       </div>
       {code && <ChangeCode onClose={() => setCode(false)} toast={toast} />}
+      {del && <DeleteAccount onClose={() => setDel(false)} />}
       {out && (
         <Sheet onClose={() => setOut(false)}>
           <h3>Se déconnecter ?</h3>
