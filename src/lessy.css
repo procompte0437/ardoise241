@@ -437,3 +437,7 @@ button.frow{width:100%;text-align:left;cursor:pointer}
 .minilink{align-self:flex-start;margin:-2px 0 2px 4px;padding:4px 10px;border-radius:999px;background:var(--k);color:var(--y);font-size:11px;font-weight:700;text-decoration:none;line-height:1.4}
 .minilink:active{opacity:.75}
 .seg button:disabled{opacity:.4}
+
+.playqr{display:block;margin:4px auto 6px;width:min(220px,70vw);height:auto;border:3px solid var(--k);border-radius:14px;background:#fff}
+button.minilink{border:0;cursor:pointer;font-family:inherit}
+.sheet .btns a.btn{text-decoration:none;display:flex;align-items:center;justify-content:center}

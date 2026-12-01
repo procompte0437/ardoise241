@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import * as store from './store'
 import * as pdf from './pdf'
 import { Sheet, fmt, when, Bilan, ChangeCode } from './App.jsx'
+import { PlayQRSheet } from './PlayQR.jsx'
 import { SideNav, useNavOpen, MenuButton, PdfButton, StatusPill, Avatar, ago, OrderItems, Offline } from './Shop.jsx'
 
 const STEPS = ['envoyee', 'acceptee', 'prete', 'livree']
@@ -57,8 +58,10 @@ export default function Customer({ s: raw, onExit }) {
     { key: 'messages', icon: '💬', label: 'Messages', badge: unread },
     { key: 'sep', sep: true, label: buying ? 'Ma boutique' : 'Compte' },
     buying ? { key: 'exit', icon: '🏬', label: 'Retour à ma boutique' } : { key: 'account', icon: '👤', label: 'Mon compte' },
+    { key: 'qr', icon: '📲', label: 'Partager l’application' },
   ]
-  const pick = (k) => (k === 'exit' ? onExit() : setView(k))
+  const [qr, setQr] = useState(false)
+  const pick = (k) => (k === 'exit' ? onExit() : k === 'qr' ? setQr(true) : setView(k))
 
   const back = <button className="back" type="button" onClick={() => setView('home')} aria-label="Retour">‹</button>
   let body = null
@@ -134,6 +137,7 @@ export default function Customer({ s: raw, onExit }) {
           onPick={pick} onHide={() => setNavOpen(false)}
           footer={<button type="button" className="dadd" title="Ajouter une boutique" onClick={() => setAdding(true)}><span className="di">＋</span><span className="dl">Ajouter une boutique</span></button>} />
       )}
+      {qr && <PlayQRSheet onClose={() => setQr(false)} />}
       {adding && <AddShop onClose={() => setAdding(false)} toast={toast} onOpen={(id) => { setAdding(false); setShopId(id); setView('shop') }} />}
       <div id="toast" className={toastOn ? 'on' : ''}>{toastMsg}</div>
     </>

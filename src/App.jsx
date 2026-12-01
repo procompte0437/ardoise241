@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import * as store from './store'
 import { App as NativeApp } from '@capacitor/app'
 import Customer from './Client.jsx'
+import { PlayQRSheet } from './PlayQR.jsx'
 import * as pdf from './pdf'
 import { SideNav, useNavOpen, MenuButton, PdfButton, OrdersView, ClientsView, ClientView, MessagesView } from './Shop.jsx'
 
@@ -178,6 +179,7 @@ function Brand() {
 
 function Welcome() {
   const [mode, setMode] = useState('login') // l'appli s'ouvre sur la connexion
+  const [qr, setQr] = useState(false) // QR code Google Play
   const [role, setRole] = useState('merchant') // à la création : commerçant ou client
   const [saved, setSaved] = useState(() => store.knownPhone()) // numéro déjà connu sur ce téléphone
   const [phone, setPhone] = useState('')
@@ -321,6 +323,8 @@ function Welcome() {
         <button className="btn out" type="button" onClick={() => { setMode(reg ? 'login' : 'register'); setStep(1); setErr(''); setCode(''); setConfirm('') }}>{reg ? 'Se connecter' : 'Créer mon compte'}</button>
       </div>
       {!navigator.onLine && <p className="hint">La première connexion demande internet. Ensuite, l'application marche hors ligne.</p>}
+      {!window.Capacitor?.isNativePlatform?.() && <button className="minilink" type="button" onClick={() => setQr(true)}>📲 Télécharger l'application Android (QR code)</button>}
+      {qr && <PlayQRSheet onClose={() => setQr(false)} />}
     </div>
   )
 }
@@ -429,11 +433,13 @@ function Main({ s }) {
     { key: 'sep2', sep: true, label: 'Gestion' },
     { key: 'inventaire', icon: '📊', label: 'Fiche d\'inventaire' },
     { key: 'settings', icon: '⚙️', label: 'Réglages' },
+    { key: 'qr', icon: '📲', label: 'Partager l’application' },
   ]
   async function pickMenu(key) {
     if (key === 'calc') return openCalc(null)
     if (key === 'cahier') setQ('')
     if (key === 'settings') { if (await needAdmin()) setView('settings'); return }
+    if (key === 'qr') return setModal({ type: 'qr' })
     if (key === 'achats') store.openPurchases()
     setView(key)
   }
@@ -567,6 +573,7 @@ function Main({ s }) {
             <span className="chev">›</span>
           </button>
           <a className="minilink" href="https://gabon-catalogue.com/catalogue" target="_blank" rel="noopener noreferrer">Allez sur l'application Gabon Catalogue ↗</a>
+          <button className="minilink" type="button" onClick={() => setModal({ type: 'qr' })}>📲 QR code pour installer Ardoise241</button>
           <button className="hero small" type="button" onClick={() => { store.openPurchases(); setView('achats') }}>
             <span className="ico">🛒</span>
             <span className="txt"><b>Mes achats</b><small>Commander dans une autre boutique, à votre nom ou au nom de la boutique</small></span>
@@ -696,6 +703,7 @@ function Main({ s }) {
         <SideNav title="Ardoise241" subtitle={(s.account?.name || s.account?.phone) + ' · commerçant'} items={menuItems}
           current={view === 'client' ? 'clients' : view === 'bilan' ? 'cahier' : view} onPick={pickMenu} onHide={() => setNavOpen(false)} />
       )}
+      {modal?.type === 'qr' && <PlayQRSheet onClose={() => setModal(null)} />}
       {modal?.type === 'calcBilan' && (() => {
         const who = calcFor ? s.people.find((p) => p.uid === calcFor) : null
         const lines = s.foods.filter((f) => counts[f.uid] > 0)
